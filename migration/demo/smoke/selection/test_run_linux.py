@@ -16,6 +16,98 @@ SPEC.loader.exec_module(runner)
 
 
 class SelectionRunnerTests(unittest.TestCase):
+    def test_focus_fixture_renders_a_measurable_sharp_and_blurred_pair(self):
+        from fixture import write_fixture
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = write_fixture(root)
+            photos = {photo["focus_role"]: root / "Fotos de selección" / photo["filename"]
+                      for photo in manifest["photos"] if "focus_role" in photo}
+            metrics = runner.assert_focus_pair(photos["blurred"], photos["sharp"])
+            self.assertGreaterEqual(metrics["sharp_to_blurred_ratio"], 1.6)
+
+    def test_inspector_return_checks_the_same_card_at_its_previous_position(self):
+        from PIL import Image, ImageDraw
+
+        geometry = {"x": 0, "y": 0, "width": 1440, "height": 900}
+        with tempfile.TemporaryDirectory() as temporary:
+            before, after, changed = (Path(temporary) / name for name in ("before.png", "after.png", "changed.png"))
+            base = Image.new("RGB", (1440, 900), "#000000")
+            draw = ImageDraw.Draw(base)
+            x, y = runner.grid_cell_center(geometry, 1)
+            draw.rectangle((x - 54, y - 42, x + 54, y + 42), fill="#ff6b35")
+            base.save(before)
+            base.save(after)
+            changed_image = base.copy()
+            ImageDraw.Draw(changed_image).rectangle((x - 54, y - 42, x + 54, y + 42), fill="#ffffff")
+            changed_image.save(changed)
+
+            self.assertEqual(
+                runner.assert_returned_card(before, after, geometry, 1),
+                {"grid_index": 1, "max_mean_rgb_delta": 0.0},
+            )
+            with self.assertRaisesRegex(RuntimeError, "selected gallery card changed"):
+                runner.assert_returned_card(before, changed, geometry, 1)
+
+    def test_visible_text_center_finds_one_normalized_label(self):
+        rows = [
+            {"text": "Inspeccionar foco", "x": 100, "y": 40, "width": 120, "height": 20},
+            {"text": "Photo 13", "x": 30, "y": 80, "width": 70, "height": 18},
+        ]
+        self.assertEqual(runner.visible_text_center(rows, "inspeccionar FOCO"), (160, 50))
+        with self.assertRaisesRegex(RuntimeError, "expected one visible"):
+            runner.visible_text_center(rows, "volver a galería")
+
+    def test_inspector_button_uses_the_validated_hosted_layout(self):
+        geometry = {"x": 11, "y": 23, "width": 1440, "height": 900}
+        self.assertEqual(
+            runner.inspector_button_center(Path("reject-first.png"), geometry),
+            (803, 95),
+        )
+
+    def test_inspector_button_rejects_a_non_hosted_layout(self):
+        geometry = {"x": 11, "y": 23, "width": 1024, "height": 768}
+        with self.assertRaisesRegex(RuntimeError, "1440x900 layout"):
+            runner.inspector_button_center(Path("reject-first.png"), geometry)
+
+    def test_inspector_overlay_asserts_identity_decision_and_focus_controls(self):
+        rows = [
+            {"text": "Zoom 100%", "x": 700, "y": 850},
+        ]
+        screenshot = Path("inspector.png")
+        geometry = {"x": 11, "y": 23, "width": 1440, "height": 900}
+        with mock.patch.object(
+            runner,
+            "enlarged_crop_ocr",
+            side_effect=["INSPECCIÓN DE FOCO - photo-13", "REJECTED", "Zoom 100%", "Restablecer"],
+        ) as ocr:
+            self.assertEqual(
+                runner.assert_inspector_overlay(screenshot, rows, "photo-13.jpg", "REJECTED", geometry),
+                {"photo_name": "photo-13.jpg", "decision": "REJECTED", "zoom": "100%"},
+            )
+        self.assertEqual(
+            [call.args[1] for call in ocr.call_args_list],
+            [(14, 9, 432, 54), (590, 9, 180, 52), (518, 828, 202, 72), (1195, 814, 230, 72)],
+        )
+
+        with mock.patch.object(
+            runner, "enlarged_crop_ocr", side_effect=["INSPECCIÓN DE FOCO - photo-13", "REJECTED"]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "did not identify"):
+                runner.assert_inspector_overlay(screenshot, rows, "photo-12.jpg", "REJECTED", geometry)
+        with mock.patch.object(
+            runner, "enlarged_crop_ocr", side_effect=["INSPECCIÓN DE FOCO - photo-13", "REJECTED"]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "did not show the 'UNRATED'"):
+                runner.assert_inspector_overlay(screenshot, rows, "photo-13.jpg", "UNRATED", geometry)
+
+    def test_inspector_back_button_uses_a_focused_top_right_crop(self):
+        geometry = {"x": 11, "y": 23, "width": 1440, "height": 900}
+        with mock.patch.object(runner, "enlarged_crop_ocr", return_value="Volver a galeria") as ocr:
+            self.assertEqual(runner.inspector_back_center(Path("inspector.png"), geometry), (1206, 68))
+        ocr.assert_called_once_with(Path("inspector.png"), (979, 18, 432, 54))
+
     def test_mutating_api_requests_send_exact_local_origin(self):
         class Response:
             def __enter__(self):
@@ -148,20 +240,20 @@ class SelectionRunnerTests(unittest.TestCase):
             targets = runner.decision_targets(display_names)
 
             self.assertNotIn("photo-01.jpg", display_names)
-            self.assertEqual(targets, {"keep": "photo-13.jpg", "reject": "photo-12.jpg"})
+            self.assertEqual(targets, {"keep": "photo-12.jpg", "reject": "photo-11.jpg"})
             self.assertEqual(
                 runner.photo_id_for_stem(database, "generated-id", "photo-13"),
                 "id-01",
             )
             self.assertEqual(
                 runner.expected_decisions(targets),
-                {"photo-13": "KEEP", "photo-12": "REJECT_TECHNICAL"},
+                {"photo-12": "KEEP", "photo-11": "REJECT_TECHNICAL"},
             )
             with sqlite3.connect(database) as connection:
                 connection.execute(
                     "UPDATE photos SET decision = CASE stem_name "
-                    "WHEN 'photo-13' THEN 'KEEP' "
-                    "WHEN 'photo-12' THEN 'REJECT_TECHNICAL' "
+                    "WHEN 'photo-12' THEN 'KEEP' "
+                    "WHEN 'photo-11' THEN 'REJECT_TECHNICAL' "
                     "ELSE decision END"
                 )
             runner.check_catalog(
@@ -201,6 +293,13 @@ class SelectionRunnerTests(unittest.TestCase):
                 runner.assert_keep_filter(
                     Path("keep-filter.png"), [{"text": "not-the-photo", "x": 1076, "y": 66}], photo_id
                 )
+
+    def test_inspector_return_counts_visible_first_page_not_entire_catalog(self):
+        self.assertEqual(runner.first_page_visible_count(13), 12)
+        self.assertEqual(runner.first_page_visible_count(12), 12)
+        self.assertEqual(runner.first_page_visible_count(1), 1)
+        with self.assertRaisesRegex(ValueError, "must not be negative"):
+            runner.first_page_visible_count(-1)
 
     def test_inspector_photo_id_ocr_tolerates_two_errors_but_rejects_other_ids(self):
         photo_id = "8c2999e5a9393c9850cbeee4f435bec9"

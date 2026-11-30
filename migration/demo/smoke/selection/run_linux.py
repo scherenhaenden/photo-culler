@@ -15,12 +15,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 
 NATIVE_GUI = Path(__file__).parents[1] / "native-gui" / "run.py"
+PAGE_LIMIT = 12
 SPEC = importlib.util.spec_from_file_location("native_gui_smoke", NATIVE_GUI)
 assert SPEC and SPEC.loader
 native = importlib.util.module_from_spec(SPEC)
@@ -112,8 +114,8 @@ def second_page_last_photo(database: Path, gallery_id: str) -> tuple[str, str]:
     with sqlite3.connect(database) as connection:
         row = connection.execute(
             "SELECT photo_id, stem_name FROM photos WHERE gallery_id = ? "
-            "ORDER BY photo_id ASC LIMIT 1 OFFSET 12",
-            (gallery_id,),
+            "ORDER BY photo_id ASC LIMIT 1 OFFSET ?",
+            (gallery_id, PAGE_LIMIT),
         ).fetchone()
     if not row:
         raise RuntimeError("fixture catalog has no second page")
@@ -146,7 +148,7 @@ def screenshot_and_ocr(window_id: str, path: Path) -> list[dict]:
     return rows
 
 
-def first_page_display_names(database: Path, gallery_id: str, limit: int = 12) -> list[str]:
+def first_page_display_names(database: Path, gallery_id: str, limit: int = PAGE_LIMIT) -> list[str]:
     """Mirror the first API page and the UI's filename-descending grid order."""
     with sqlite3.connect(database) as connection:
         page = connection.execute(
@@ -172,10 +174,19 @@ def photo_id_for_stem(database: Path, gallery_id: str, stem_name: str) -> str:
 
 
 def decision_targets(display_names: list[str]) -> dict[str, str]:
-    """Choose two distinct cards guaranteed to be present on the first page."""
+    """Prefer the known focus pair; otherwise choose two visible first-page cards."""
     if len(display_names) < 2 or len(set(display_names)) != len(display_names):
         raise RuntimeError(f"first API page must contain at least two unique photos: {display_names}")
+    by_stem = {Path(name).stem: name for name in display_names}
+    if "photo-12" in by_stem and "photo-11" in by_stem:
+        return {"keep": by_stem["photo-12"], "reject": by_stem["photo-11"]}
     return {"keep": display_names[0], "reject": display_names[1]}
+
+
+def first_page_visible_count(total_photos: int) -> int:
+    if total_photos < 0:
+        raise ValueError("total photo count must not be negative")
+    return min(PAGE_LIMIT, total_photos)
 
 
 def expected_decisions(targets: dict[str, str]) -> dict[str, str]:
@@ -192,7 +203,7 @@ def grid_cell_center(geometry: dict, index: int) -> tuple[int, int]:
     width, height = geometry["width"], geometry["height"]
     if width < 1280 or height < 700:
         raise RuntimeError(f"selection acceptance needs the 1440x900 grid layout: {geometry}")
-    if not 0 <= index < 12:
+    if not 0 <= index < PAGE_LIMIT:
         raise ValueError(f"first-page grid index is out of range: {index}")
     columns = 5  # Medium density at viewport-width >= 1280, as defined by LibraryGallery.
     row, column = divmod(index, columns)
@@ -435,6 +446,122 @@ def photo_id_prefix_matches_ocr(expected_photo_id: str, text: str,
     )
 
 
+def normalized_ui_text(text: str) -> str:
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9%]+", " ", folded).strip()
+
+
+def visible_text_center(rows: list[dict], phrase: str) -> tuple[int, int]:
+    """Find a visible UI label in OCR rows and return its center."""
+    expected = normalized_ui_text(phrase)
+    matches = [row for row in rows if expected in normalized_ui_text(row["text"])]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one visible {phrase!r} label, found {matches}")
+    row = matches[0]
+    return row["x"] + row["width"] // 2, row["y"] + row["height"] // 2
+
+
+def inspector_button_center(screenshot: Path, geometry: dict) -> tuple[int, int]:
+    """Return the inspector action center in the validated hosted layout."""
+    del screenshot  # The low-contrast label is intermittently omitted by OCR.
+    width, height = geometry["width"], geometry["height"]
+    if width < 1280 or height < 700:
+        raise RuntimeError(f"inspector acceptance needs the 1440x900 layout: {geometry}")
+    # At the validated 1440x900 layout this is the center of the inspector
+    # button. The next screenshot must still prove that the inspector opened.
+    return geometry["x"] + round(width * 0.55), geometry["y"] + round(height * 0.08)
+
+
+def assert_inspector_overlay(
+    screenshot: Path, rows: list[dict], photo_name: str, decision: str, geometry: dict
+) -> dict[str, str]:
+    width, height = geometry["width"], geometry["height"]
+    header_box = (round(width * 0.01), round(height * 0.01), round(width * 0.30), round(height * 0.06))
+    header = normalized_ui_text(enlarged_crop_ocr(screenshot, header_box))
+    # The view intentionally shows the filename stem, not its file extension.
+    expected_name = normalized_ui_text(Path(photo_name).stem)
+    if "inspeccion de foco" not in header or expected_name not in header:
+        raise RuntimeError(
+            f"inspector did not identify {Path(photo_name).stem!r} in its header crop: {header!r}"
+        )
+    decision_box = (round(width * 0.41), round(height * 0.01), round(width * 0.125), round(height * 0.058))
+    visible_decision = normalized_ui_text(enlarged_crop_ocr(screenshot, decision_box))
+    expected_decision = normalized_ui_text(decision)
+    if expected_decision not in visible_decision:
+        raise RuntimeError(
+            f"inspector did not show the {decision!r} decision in its header crop: {visible_decision!r}"
+        )
+    zoom_box = (round(width * 0.36), round(height * 0.92), round(width * 0.14), round(height * 0.08))
+    visible_zoom = normalized_ui_text(enlarged_crop_ocr(screenshot, zoom_box))
+    reset_box = (round(width * 0.83), round(height * 0.905), round(width * 0.16), round(height * 0.08))
+    reset = normalized_ui_text(enlarged_crop_ocr(screenshot, reset_box))
+    if "100%" not in visible_zoom or "restablecer" not in reset:
+        raise RuntimeError(
+            f"inspector focus controls were not visible at 100%: zoom={visible_zoom!r}, reset={reset!r}"
+        )
+    return {"photo_name": photo_name, "decision": decision, "zoom": "100%"}
+
+
+def focus_edge_energy(screenshot: Path) -> float:
+    """Measure detail in the center of the inspector image, excluding chrome."""
+    from PIL import Image, ImageFilter, ImageStat
+
+    with Image.open(screenshot) as image:
+        width, height = image.size
+        region = image.crop((
+            round(width * 0.20), round(height * 0.23),
+            round(width * 0.80), round(height * 0.73),
+        )).convert("L")
+        return float(ImageStat.Stat(region.filter(ImageFilter.FIND_EDGES)).mean[0])
+
+
+def assert_focus_pair(blurred_screenshot: Path, sharp_screenshot: Path) -> dict[str, float]:
+    """Require the known sharp frame to retain substantially more fine detail."""
+    blurred = focus_edge_energy(blurred_screenshot)
+    sharp = focus_edge_energy(sharp_screenshot)
+    if blurred <= 0 or sharp < blurred * 1.6:
+        raise RuntimeError(
+            f"100% focus comparison did not distinguish sharp from blurred: "
+            f"sharp edge energy {sharp:.2f}, blurred {blurred:.2f}"
+        )
+    return {"sharp_edge_energy": round(sharp, 3), "blurred_edge_energy": round(blurred, 3),
+            "sharp_to_blurred_ratio": round(sharp / blurred, 3)}
+
+
+def assert_returned_card(before: Path, after: Path, geometry: dict,
+                         card_index: int) -> dict[str, float]:
+    """Check that the selected card stays at its original grid position."""
+    from PIL import Image, ImageChops, ImageStat
+
+    center_x, center_y = grid_cell_center(geometry, card_index)
+    center_x -= geometry["x"]
+    center_y -= geometry["y"]
+    box = (center_x - 54, center_y - 42, center_x + 54, center_y + 42)
+    with Image.open(before) as first, Image.open(after) as returned:
+        first_crop = first.crop(box).convert("RGB")
+        returned_crop = returned.crop(box).convert("RGB")
+        if first_crop.size != returned_crop.size:
+            raise RuntimeError("gallery screenshot dimensions changed while returning from inspector")
+        difference = ImageStat.Stat(ImageChops.difference(first_crop, returned_crop)).mean
+    maximum = max(difference)
+    if maximum > 3.0:
+        raise RuntimeError(
+            f"selected gallery card changed at its previous grid position: RGB delta {difference}"
+        )
+    return {"grid_index": card_index, "max_mean_rgb_delta": round(maximum, 3)}
+
+
+def inspector_back_center(screenshot: Path, geometry: dict) -> tuple[int, int]:
+    """Read the back action from its dedicated top-right button crop."""
+    width, height = geometry["width"], geometry["height"]
+    box = (round(width * 0.68), round(height * 0.02), round(width * 0.30), round(height * 0.06))
+    label = normalized_ui_text(enlarged_crop_ocr(screenshot, box))
+    if "volver a galeria" not in label:
+        raise RuntimeError(f"inspector back action was not visible in its header crop: {label!r}")
+    x, y, crop_width, crop_height = box
+    return geometry["x"] + x + crop_width // 2, geometry["y"] + y + crop_height // 2
+
+
 def assert_keep_filter(screenshot: Path, rows: list[dict], expected_photo_id: str) -> dict[str, object]:
     # Filenames are not rendered on these compact thumbnail cards. Confirm the
     # single filtered page count and match the inspector's visible ID prefix to
@@ -591,6 +718,72 @@ def main() -> None:
             reject_first, kept=1, rejected=1, unrated=11, alt=0
         )
         evidence["screenshots"].append(str(output / "reject-first.png"))
+
+        click_at(inspector_button_center(reject_first, window["geometry"]))
+        inspector_path = output / "inspector-reject.png"
+        inspector_rows = screenshot_and_ocr(wid, inspector_path)
+        evidence["screenshots"].append(str(inspector_path))
+        evidence["inspector"] = assert_inspector_overlay(
+            inspector_path, inspector_rows, targets["reject"], "REJECTED", window["geometry"]
+        )
+        click_at(inspector_back_center(inspector_path, window["geometry"]))
+        returned = output / "inspector-return.png"
+        returned_rows = screenshot_and_ocr(wid, returned)
+        evidence["screenshots"].append(str(returned))
+        returned_count = visible_page_count_from_ocr(
+            enlarged_crop_ocr(returned, (450, 58, 145, 24))
+        )
+        expected_return_count = first_page_visible_count(len(ids))
+        if returned_count != expected_return_count:
+            raise RuntimeError(
+                f"returning from inspector showed {returned_count} photos on page 1, "
+                f"expected {expected_return_count} of {len(ids)} total"
+            )
+        returned_card = assert_returned_card(
+            reject_first, returned, window["geometry"], visible_names.index(targets["reject"])
+        )
+        evidence["inspector_return"] = {
+            "visible_photo_count": returned_count,
+            "total_photo_count": len(ids),
+            "decision_preserved": True,
+            "selected_card": returned_card,
+        }
+
+        # The first-page pair is a deterministic, identical-pattern sharp and
+        # blurred frame. Inspect each after the visible decision, at the
+        # inspector's 100% baseline, and compare the pixels actually rendered.
+        click_at(grid_cell_center(
+            window["geometry"], visible_names.index(targets["keep"])
+        ))
+        # Keep the screenshot's card crop free of the pointing-device cursor;
+        # the selected border and thumbnail then compare deterministically.
+        subprocess.run([
+            "xdotool", "mousemove",
+            str(window["geometry"]["x"] + round(window["geometry"]["width"] * 0.55)),
+            str(window["geometry"]["y"] + round(window["geometry"]["height"] * 0.08)),
+        ], check=True)
+        time.sleep(.2)
+        selected_keep = output / "selected-focus-sharp.png"
+        screenshot_and_ocr(wid, selected_keep)
+        click_at(inspector_button_center(selected_keep, window["geometry"]))
+        sharp_inspector = output / "inspector-focus-sharp.png"
+        sharp_rows = screenshot_and_ocr(wid, sharp_inspector)
+        evidence["screenshots"].extend([str(selected_keep), str(sharp_inspector)])
+        evidence["focus_comparison"] = {
+            "sharp": assert_inspector_overlay(
+                sharp_inspector, sharp_rows, targets["keep"], "BEST", window["geometry"]
+            ),
+            "blurred": evidence["inspector"],
+            **assert_focus_pair(inspector_path, sharp_inspector),
+        }
+        click_at(inspector_back_center(sharp_inspector, window["geometry"]))
+        sharp_return = output / "inspector-sharp-return.png"
+        screenshot_and_ocr(wid, sharp_return)
+        evidence["screenshots"].append(str(sharp_return))
+        evidence["focus_comparison"]["sharp_return"] = assert_returned_card(
+            selected_keep, sharp_return, window["geometry"],
+            visible_names.index(targets["keep"]),
+        )
         click_at(decision_filter_center(window["geometry"], "KEEP"))
         keep_filter = output / "keep-filter.png"
         rows = screenshot_and_ocr(wid, keep_filter)
@@ -609,7 +802,7 @@ def main() -> None:
         expected_catalog[Path(targets["keep"]).stem] = "REJECT_TECHNICAL"
         check_catalog(database, gallery_id, expected_catalog)
         check_counts(database, gallery_id, keep=0, reject=2, unrated=11, total=13)
-        for _ in range(12):
+        for _ in range(PAGE_LIMIT):
             click_next_photo(wid, origin_x, origin_y, width, height)
         page_two = output / "page-two.png"
         rows = screenshot_and_ocr(wid, page_two)
