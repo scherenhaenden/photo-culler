@@ -701,7 +701,13 @@ def main() -> None:
         click_at(grid_cell_center(window["geometry"], visible_names.index(targets["reject"])))
         selected_second = output / "selected-second.png"
         rows = screenshot_and_ocr(wid, selected_second)
-        click_at(decision_button_center(window["geometry"], "REJECT", selected_second))
+        # Focus KEEP by activating it, then move through ALT to REJECT with
+        # the keyboard. Verify both writes against the persistent catalog so
+        # this checks a real keyboard correction rather than only the key event.
+        click_at(decision_button_center(window["geometry"], "KEEP", selected_second))
+        check_catalog(database, gallery_id, {Path(targets["reject"]).stem: "KEEP"})
+        subprocess.run(["xdotool", "key", "Tab", "Tab", "Return"], check=True)
+        time.sleep(.4)
         check_catalog(database, gallery_id, expected_catalog)
         check_counts(database, gallery_id, keep=1, reject=1, unrated=11, total=13)
 
@@ -787,15 +793,33 @@ def main() -> None:
 
         rows = screenshot_and_ocr(wid, output / "keep-filter-before-next.png")
         click_at(decision_filter_center(window["geometry"], "ALL"))
+        # Change the first photo's earlier KEEP decision to REJECT, and then
+        # mark the single photo on the second page KEEP.
+        click_at(grid_cell_center(window["geometry"], visible_names.index(targets["keep"])))
+        screenshot_and_ocr(wid, output / "first-photo-before-correction.png")
+        click_at(decision_button_center(window["geometry"], "REJECT", output / "first-photo-before-correction.png"))
+        expected_catalog[Path(targets["keep"]).stem] = "REJECT_TECHNICAL"
+        check_catalog(database, gallery_id, expected_catalog)
+        check_counts(database, gallery_id, keep=0, reject=2, unrated=11, total=13)
         for _ in range(PAGE_LIMIT):
             click_next_photo(wid, origin_x, origin_y, width, height)
         page_two = output / "page-two.png"
         rows = screenshot_and_ocr(wid, page_two)
         evidence["screenshots"].append(str(page_two))
-        last_photo_id, _last_stem_name = second_page_last_photo(database, gallery_id)
+        last_photo_id, last_stem_name = second_page_last_photo(database, gallery_id)
         evidence["pagination"] = assert_last_photo_visible(
             page_two, rows, last_photo_id, total_photos=len(ids)
         )
+        click_at(decision_button_center(window["geometry"], "KEEP", page_two))
+        expected_catalog[last_stem_name] = "KEEP"
+        check_catalog(database, gallery_id, expected_catalog)
+        check_counts(database, gallery_id, keep=1, reject=2, unrated=10, total=13)
+        evidence["keyboard_correction"] = "PASS"
+        evidence["second_page_keep_photo_id"] = last_photo_id
+        click_at(decision_filter_center(window["geometry"], "KEEP"))
+        page_two_filter = output / "page-two-keep-filter.png"
+        rows = screenshot_and_ocr(wid, page_two_filter)
+        evidence["second_page_keep_filter"] = assert_keep_filter(page_two_filter, rows, last_photo_id)
         snapshot_catalog(database, output / "catalog-after-decisions.sqlite3")
 
         native.close_window("linux", process.pid, window, output)
@@ -811,19 +835,19 @@ def main() -> None:
         reopened_screenshot = output / "reopened.png"
         reopened_rows = screenshot_and_ocr(reopened_window["window_id"], reopened_screenshot)
         evidence["visible_summary_after_reopen"] = assert_visible_summary(
-            reopened_screenshot, kept=1, rejected=1, unrated=11, alt=0
+            reopened_screenshot, kept=1, rejected=2, unrated=10, alt=0
         )
         reopened_geometry = reopened_window["geometry"]
         click_at(decision_filter_center(reopened_geometry, "KEEP"))
         reopened_filter = output / "reopened-keep-filter.png"
         reopened_rows = screenshot_and_ocr(reopened_window["window_id"], reopened_filter)
         evidence["keep_filter_after_reopen"] = assert_keep_filter(
-            reopened_filter, reopened_rows, keep_photo_id
+            reopened_filter, reopened_rows, last_photo_id
         )
         check_catalog(database, gallery_id, expected_catalog)
         if page_ids(database, gallery_id) != ids:
             raise RuntimeError("photo IDs changed after closing and reopening the library")
-        check_counts(database, gallery_id, keep=1, reject=1, unrated=11, total=13)
+        check_counts(database, gallery_id, keep=1, reject=2, unrated=10, total=13)
         if verify_fixture_hashes(manifest, source_copy) != fixture_hashes:
             raise RuntimeError("fixture JPEG hashes changed during the UI acceptance run")
         snapshot_catalog(database, output / "catalog-after-reopen.sqlite3")
