@@ -463,6 +463,15 @@ fn legacy_decision_name(decision: &Decision) -> &'static str {
 fn map_client_error(error: ClientError) -> DemoError {
     let message = match error {
         ClientError::Http { status, body } => {
+            if status == 422
+                && body
+                    .as_ref()
+                    .is_some_and(|body| body.code == "raw_preview_unavailable")
+            {
+                return DemoError {
+                    message: "No hay un decodificador compatible para la preview de este RAW. Si tiene un JPEG asociado, se usa esa imagen; el archivo original permanece intacto.".into(),
+                };
+            }
             let version_conflict = status == 409
                 && body
                     .as_ref()
@@ -587,6 +596,25 @@ mod tests {
         );
         assert!(!message.contains("/private/catalog.db"));
         assert!(!message.contains("Http {"));
+    }
+
+    #[test]
+    fn raw_preview_unavailable_has_a_clear_safe_user_message() {
+        let message = map_client_error(ClientError::Http {
+            status: 422,
+            body: Some(photo_culler_client::demo::ApiErrorBody {
+                code: "raw_preview_unavailable".into(),
+                message: "server detail that must not be shown".into(),
+                request_id: Some("req-raw".into()),
+            }),
+        })
+        .message;
+
+        assert_eq!(
+            message,
+            "No hay un decodificador compatible para la preview de este RAW. Si tiene un JPEG asociado, se usa esa imagen; el archivo original permanece intacto."
+        );
+        assert!(!message.contains("server detail"));
     }
 
     #[test]
