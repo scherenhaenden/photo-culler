@@ -501,6 +501,55 @@ def assert_inspector_overlay(
     return {"photo_name": photo_name, "decision": decision, "zoom": "100%"}
 
 
+def focus_edge_energy(screenshot: Path) -> float:
+    """Measure detail in the center of the inspector image, excluding chrome."""
+    from PIL import Image, ImageFilter, ImageStat
+
+    with Image.open(screenshot) as image:
+        width, height = image.size
+        region = image.crop((
+            round(width * 0.20), round(height * 0.23),
+            round(width * 0.80), round(height * 0.73),
+        )).convert("L")
+        return float(ImageStat.Stat(region.filter(ImageFilter.FIND_EDGES)).mean[0])
+
+
+def assert_focus_pair(blurred_screenshot: Path, sharp_screenshot: Path) -> dict[str, float]:
+    """Require the known sharp frame to retain substantially more fine detail."""
+    blurred = focus_edge_energy(blurred_screenshot)
+    sharp = focus_edge_energy(sharp_screenshot)
+    if blurred <= 0 or sharp < blurred * 1.6:
+        raise RuntimeError(
+            f"100% focus comparison did not distinguish sharp from blurred: "
+            f"sharp edge energy {sharp:.2f}, blurred {blurred:.2f}"
+        )
+    return {"sharp_edge_energy": round(sharp, 3), "blurred_edge_energy": round(blurred, 3),
+            "sharp_to_blurred_ratio": round(sharp / blurred, 3)}
+
+
+def assert_returned_card(before: Path, after: Path, geometry: dict,
+                         card_index: int) -> dict[str, float]:
+    """Check that the selected card stays at its original grid position."""
+    from PIL import Image, ImageChops, ImageStat
+
+    center_x, center_y = grid_cell_center(geometry, card_index)
+    center_x -= geometry["x"]
+    center_y -= geometry["y"]
+    box = (center_x - 54, center_y - 42, center_x + 54, center_y + 42)
+    with Image.open(before) as first, Image.open(after) as returned:
+        first_crop = first.crop(box).convert("RGB")
+        returned_crop = returned.crop(box).convert("RGB")
+        if first_crop.size != returned_crop.size:
+            raise RuntimeError("gallery screenshot dimensions changed while returning from inspector")
+        difference = ImageStat.Stat(ImageChops.difference(first_crop, returned_crop)).mean
+    maximum = max(difference)
+    if maximum > 3.0:
+        raise RuntimeError(
+            f"selected gallery card changed at its previous grid position: RGB delta {difference}"
+        )
+    return {"grid_index": card_index, "max_mean_rgb_delta": round(maximum, 3)}
+
+
 def inspector_back_center(screenshot: Path, geometry: dict) -> tuple[int, int]:
     """Read the back action from its dedicated top-right button crop."""
     width, height = geometry["width"], geometry["height"]
@@ -683,11 +732,51 @@ def main() -> None:
                 f"returning from inspector showed {returned_count} photos on page 1, "
                 f"expected {expected_return_count} of {len(ids)} total"
             )
+        returned_card = assert_returned_card(
+            reject_first, returned, window["geometry"], visible_names.index(targets["reject"])
+        )
         evidence["inspector_return"] = {
             "visible_photo_count": returned_count,
             "total_photo_count": len(ids),
             "decision_preserved": True,
+            "selected_card": returned_card,
         }
+
+        # The first-page pair is a deterministic, identical-pattern sharp and
+        # blurred frame. Inspect each after the visible decision, at the
+        # inspector's 100% baseline, and compare the pixels actually rendered.
+        click_at(grid_cell_center(
+            window["geometry"], visible_names.index(targets["keep"])
+        ))
+        # Keep the screenshot's card crop free of the pointing-device cursor;
+        # the selected border and thumbnail then compare deterministically.
+        subprocess.run([
+            "xdotool", "mousemove",
+            str(window["geometry"]["x"] + round(window["geometry"]["width"] * 0.55)),
+            str(window["geometry"]["y"] + round(window["geometry"]["height"] * 0.08)),
+        ], check=True)
+        time.sleep(.2)
+        selected_keep = output / "selected-focus-sharp.png"
+        screenshot_and_ocr(wid, selected_keep)
+        click_at(inspector_button_center(selected_keep, window["geometry"]))
+        sharp_inspector = output / "inspector-focus-sharp.png"
+        sharp_rows = screenshot_and_ocr(wid, sharp_inspector)
+        evidence["screenshots"].extend([str(selected_keep), str(sharp_inspector)])
+        evidence["focus_comparison"] = {
+            "sharp": assert_inspector_overlay(
+                sharp_inspector, sharp_rows, targets["keep"], "BEST", window["geometry"]
+            ),
+            "blurred": evidence["inspector"],
+            **assert_focus_pair(inspector_path, sharp_inspector),
+        }
+        click_at(inspector_back_center(sharp_inspector, window["geometry"]))
+        sharp_return = output / "inspector-sharp-return.png"
+        screenshot_and_ocr(wid, sharp_return)
+        evidence["screenshots"].append(str(sharp_return))
+        evidence["focus_comparison"]["sharp_return"] = assert_returned_card(
+            selected_keep, sharp_return, window["geometry"],
+            visible_names.index(targets["keep"]),
+        )
         click_at(decision_filter_center(window["geometry"], "KEEP"))
         keep_filter = output / "keep-filter.png"
         rows = screenshot_and_ocr(wid, keep_filter)

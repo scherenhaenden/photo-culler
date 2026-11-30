@@ -1,4 +1,4 @@
-"""Unit tests for the Sprint 03 deterministic photo fixture."""
+"""Unit tests for the Sprint 03/04 deterministic photo fixture."""
 
 import json
 import tempfile
@@ -32,8 +32,14 @@ class SelectionFixtureTests(unittest.TestCase):
                 hashes.append(photo["sha256"])
                 with Image.open(path) as image:
                     self.assertEqual(image.format, "JPEG")
-                    self.assertEqual(image.size, (640, 480))
+                    expected_size = (800, 600) if photo.get("focus_role") else (640, 480)
+                    self.assertEqual(image.size, expected_size)
                     image.verify()
+
+            self.assertEqual(
+                {photo["photo_id"]: photo["focus_role"] for photo in photos if "focus_role" in photo},
+                {"photo-11": "blurred", "photo-12": "sharp"},
+            )
 
             self.assertEqual(len(set(hashes)), 13)
             saved_manifest = json.loads((root / "manifest.json").read_text())

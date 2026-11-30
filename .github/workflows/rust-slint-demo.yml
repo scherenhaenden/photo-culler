@@ -314,8 +314,8 @@ jobs:
       - name: Test no-Python process-tree contract
         run: bash migration/demo/smoke/no-python/test.sh
 
-  sprint-03-selection-fixture:
-    name: Sprint 03 selection fixture contract
+  sprint-03-04-fixture:
+    name: Sprint 03 selection and Sprint 04 focus fixture contract
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
