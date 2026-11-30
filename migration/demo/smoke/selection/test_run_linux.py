@@ -78,7 +78,9 @@ class SelectionRunnerTests(unittest.TestCase):
         screenshot = Path("inspector.png")
         geometry = {"x": 11, "y": 23, "width": 1440, "height": 900}
         with mock.patch.object(
-            runner, "enlarged_crop_ocr", side_effect=["INSPECCIÓN DE FOCO - photo-13", "REJECTED", "Restablecer"]
+            runner,
+            "enlarged_crop_ocr",
+            side_effect=["INSPECCIÓN DE FOCO - photo-13", "REJECTED", "Zoom 100%", "Restablecer"],
         ) as ocr:
             self.assertEqual(
                 runner.assert_inspector_overlay(screenshot, rows, "photo-13.jpg", "REJECTED", geometry),
@@ -86,7 +88,7 @@ class SelectionRunnerTests(unittest.TestCase):
             )
         self.assertEqual(
             [call.args[1] for call in ocr.call_args_list],
-            [(14, 9, 432, 54), (590, 9, 180, 52), (1195, 814, 230, 72)],
+            [(14, 9, 432, 54), (590, 9, 180, 52), (518, 828, 202, 72), (1195, 814, 230, 72)],
         )
 
         with mock.patch.object(
