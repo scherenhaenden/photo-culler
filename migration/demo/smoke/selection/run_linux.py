@@ -174,9 +174,12 @@ def photo_id_for_stem(database: Path, gallery_id: str, stem_name: str) -> str:
 
 
 def decision_targets(display_names: list[str]) -> dict[str, str]:
-    """Choose two distinct cards guaranteed to be present on the first page."""
+    """Prefer the known focus pair; otherwise choose two visible first-page cards."""
     if len(display_names) < 2 or len(set(display_names)) != len(display_names):
         raise RuntimeError(f"first API page must contain at least two unique photos: {display_names}")
+    by_stem = {Path(name).stem: name for name in display_names}
+    if "photo-12" in by_stem and "photo-11" in by_stem:
+        return {"keep": by_stem["photo-12"], "reject": by_stem["photo-11"]}
     return {"keep": display_names[0], "reject": display_names[1]}
 
 

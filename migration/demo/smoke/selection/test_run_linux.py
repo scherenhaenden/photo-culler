@@ -240,20 +240,20 @@ class SelectionRunnerTests(unittest.TestCase):
             targets = runner.decision_targets(display_names)
 
             self.assertNotIn("photo-01.jpg", display_names)
-            self.assertEqual(targets, {"keep": "photo-13.jpg", "reject": "photo-12.jpg"})
+            self.assertEqual(targets, {"keep": "photo-12.jpg", "reject": "photo-11.jpg"})
             self.assertEqual(
                 runner.photo_id_for_stem(database, "generated-id", "photo-13"),
                 "id-01",
             )
             self.assertEqual(
                 runner.expected_decisions(targets),
-                {"photo-13": "KEEP", "photo-12": "REJECT_TECHNICAL"},
+                {"photo-12": "KEEP", "photo-11": "REJECT_TECHNICAL"},
             )
             with sqlite3.connect(database) as connection:
                 connection.execute(
                     "UPDATE photos SET decision = CASE stem_name "
-                    "WHEN 'photo-13' THEN 'KEEP' "
-                    "WHEN 'photo-12' THEN 'REJECT_TECHNICAL' "
+                    "WHEN 'photo-12' THEN 'KEEP' "
+                    "WHEN 'photo-11' THEN 'REJECT_TECHNICAL' "
                     "ELSE decision END"
                 )
             runner.check_catalog(
