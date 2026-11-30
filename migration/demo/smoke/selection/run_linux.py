@@ -501,6 +501,55 @@ def assert_inspector_overlay(
     return {"photo_name": photo_name, "decision": decision, "zoom": "100%"}
 
 
+def focus_edge_energy(screenshot: Path) -> float:
+    """Measure detail in the center of the inspector image, excluding chrome."""
+    from PIL import Image, ImageFilter, ImageStat
+
+    with Image.open(screenshot) as image:
+        width, height = image.size
+        region = image.crop((
+            round(width * 0.20), round(height * 0.23),
+            round(width * 0.80), round(height * 0.73),
+        )).convert("L")
+        return float(ImageStat.Stat(region.filter(ImageFilter.FIND_EDGES)).mean[0])
+
+
+def assert_focus_pair(blurred_screenshot: Path, sharp_screenshot: Path) -> dict[str, float]:
+    """Require the known sharp frame to retain substantially more fine detail."""
+    blurred = focus_edge_energy(blurred_screenshot)
+    sharp = focus_edge_energy(sharp_screenshot)
+    if blurred <= 0 or sharp < blurred * 1.6:
+        raise RuntimeError(
+            f"100% focus comparison did not distinguish sharp from blurred: "
+            f"sharp edge energy {sharp:.2f}, blurred {blurred:.2f}"
+        )
+    return {"sharp_edge_energy": round(sharp, 3), "blurred_edge_energy": round(blurred, 3),
+            "sharp_to_blurred_ratio": round(sharp / blurred, 3)}
+
+
+def assert_returned_card(before: Path, after: Path, geometry: dict,
+                         card_index: int) -> dict[str, float]:
+    """Check that the selected card stays at its original grid position."""
+    from PIL import Image, ImageChops, ImageStat
+
+    center_x, center_y = grid_cell_center(geometry, card_index)
+    center_x -= geometry["x"]
+    center_y -= geometry["y"]
+    box = (center_x - 54, center_y - 42, center_x + 54, center_y + 42)
+    with Image.open(before) as first, Image.open(after) as returned:
+        first_crop = first.crop(box).convert("RGB")
+        returned_crop = returned.crop(box).convert("RGB")
+        if first_crop.size != returned_crop.size:
+            raise RuntimeError("gallery screenshot dimensions changed while returning from inspector")
+        difference = ImageStat.Stat(ImageChops.difference(first_crop, returned_crop)).mean
+    maximum = max(difference)
+    if maximum > 3.0:
+        raise RuntimeError(
+            f"selected gallery card changed at its previous grid position: RGB delta {difference}"
+        )
+    return {"grid_index": card_index, "max_mean_rgb_delta": round(maximum, 3)}
+
+
 def inspector_back_center(screenshot: Path, geometry: dict) -> tuple[int, int]:
     """Read the back action from its dedicated top-right button crop."""
     width, height = geometry["width"], geometry["height"]
@@ -652,7 +701,13 @@ def main() -> None:
         click_at(grid_cell_center(window["geometry"], visible_names.index(targets["reject"])))
         selected_second = output / "selected-second.png"
         rows = screenshot_and_ocr(wid, selected_second)
-        click_at(decision_button_center(window["geometry"], "REJECT", selected_second))
+        # Focus KEEP by activating it, then move through ALT to REJECT with
+        # the keyboard. Verify both writes against the persistent catalog so
+        # this checks a real keyboard correction rather than only the key event.
+        click_at(decision_button_center(window["geometry"], "KEEP", selected_second))
+        check_catalog(database, gallery_id, {Path(targets["reject"]).stem: "KEEP"})
+        subprocess.run(["xdotool", "key", "Tab", "Tab", "Return"], check=True)
+        time.sleep(.4)
         check_catalog(database, gallery_id, expected_catalog)
         check_counts(database, gallery_id, keep=1, reject=1, unrated=11, total=13)
 
@@ -683,11 +738,51 @@ def main() -> None:
                 f"returning from inspector showed {returned_count} photos on page 1, "
                 f"expected {expected_return_count} of {len(ids)} total"
             )
+        returned_card = assert_returned_card(
+            reject_first, returned, window["geometry"], visible_names.index(targets["reject"])
+        )
         evidence["inspector_return"] = {
             "visible_photo_count": returned_count,
             "total_photo_count": len(ids),
             "decision_preserved": True,
+            "selected_card": returned_card,
         }
+
+        # The first-page pair is a deterministic, identical-pattern sharp and
+        # blurred frame. Inspect each after the visible decision, at the
+        # inspector's 100% baseline, and compare the pixels actually rendered.
+        click_at(grid_cell_center(
+            window["geometry"], visible_names.index(targets["keep"])
+        ))
+        # Keep the screenshot's card crop free of the pointing-device cursor;
+        # the selected border and thumbnail then compare deterministically.
+        subprocess.run([
+            "xdotool", "mousemove",
+            str(window["geometry"]["x"] + round(window["geometry"]["width"] * 0.55)),
+            str(window["geometry"]["y"] + round(window["geometry"]["height"] * 0.08)),
+        ], check=True)
+        time.sleep(.2)
+        selected_keep = output / "selected-focus-sharp.png"
+        screenshot_and_ocr(wid, selected_keep)
+        click_at(inspector_button_center(selected_keep, window["geometry"]))
+        sharp_inspector = output / "inspector-focus-sharp.png"
+        sharp_rows = screenshot_and_ocr(wid, sharp_inspector)
+        evidence["screenshots"].extend([str(selected_keep), str(sharp_inspector)])
+        evidence["focus_comparison"] = {
+            "sharp": assert_inspector_overlay(
+                sharp_inspector, sharp_rows, targets["keep"], "BEST", window["geometry"]
+            ),
+            "blurred": evidence["inspector"],
+            **assert_focus_pair(inspector_path, sharp_inspector),
+        }
+        click_at(inspector_back_center(sharp_inspector, window["geometry"]))
+        sharp_return = output / "inspector-sharp-return.png"
+        screenshot_and_ocr(wid, sharp_return)
+        evidence["screenshots"].append(str(sharp_return))
+        evidence["focus_comparison"]["sharp_return"] = assert_returned_card(
+            selected_keep, sharp_return, window["geometry"],
+            visible_names.index(targets["keep"]),
+        )
         click_at(decision_filter_center(window["geometry"], "KEEP"))
         keep_filter = output / "keep-filter.png"
         rows = screenshot_and_ocr(wid, keep_filter)
@@ -698,15 +793,33 @@ def main() -> None:
 
         rows = screenshot_and_ocr(wid, output / "keep-filter-before-next.png")
         click_at(decision_filter_center(window["geometry"], "ALL"))
+        # Change the first photo's earlier KEEP decision to REJECT, and then
+        # mark the single photo on the second page KEEP.
+        click_at(grid_cell_center(window["geometry"], visible_names.index(targets["keep"])))
+        screenshot_and_ocr(wid, output / "first-photo-before-correction.png")
+        click_at(decision_button_center(window["geometry"], "REJECT", output / "first-photo-before-correction.png"))
+        expected_catalog[Path(targets["keep"]).stem] = "REJECT_TECHNICAL"
+        check_catalog(database, gallery_id, expected_catalog)
+        check_counts(database, gallery_id, keep=0, reject=2, unrated=11, total=13)
         for _ in range(PAGE_LIMIT):
             click_next_photo(wid, origin_x, origin_y, width, height)
         page_two = output / "page-two.png"
         rows = screenshot_and_ocr(wid, page_two)
         evidence["screenshots"].append(str(page_two))
-        last_photo_id, _last_stem_name = second_page_last_photo(database, gallery_id)
+        last_photo_id, last_stem_name = second_page_last_photo(database, gallery_id)
         evidence["pagination"] = assert_last_photo_visible(
             page_two, rows, last_photo_id, total_photos=len(ids)
         )
+        click_at(decision_button_center(window["geometry"], "KEEP", page_two))
+        expected_catalog[last_stem_name] = "KEEP"
+        check_catalog(database, gallery_id, expected_catalog)
+        check_counts(database, gallery_id, keep=1, reject=2, unrated=10, total=13)
+        evidence["keyboard_correction"] = "PASS"
+        evidence["second_page_keep_photo_id"] = last_photo_id
+        click_at(decision_filter_center(window["geometry"], "KEEP"))
+        page_two_filter = output / "page-two-keep-filter.png"
+        rows = screenshot_and_ocr(wid, page_two_filter)
+        evidence["second_page_keep_filter"] = assert_keep_filter(page_two_filter, rows, last_photo_id)
         snapshot_catalog(database, output / "catalog-after-decisions.sqlite3")
 
         native.close_window("linux", process.pid, window, output)
@@ -722,19 +835,19 @@ def main() -> None:
         reopened_screenshot = output / "reopened.png"
         reopened_rows = screenshot_and_ocr(reopened_window["window_id"], reopened_screenshot)
         evidence["visible_summary_after_reopen"] = assert_visible_summary(
-            reopened_screenshot, kept=1, rejected=1, unrated=11, alt=0
+            reopened_screenshot, kept=1, rejected=2, unrated=10, alt=0
         )
         reopened_geometry = reopened_window["geometry"]
         click_at(decision_filter_center(reopened_geometry, "KEEP"))
         reopened_filter = output / "reopened-keep-filter.png"
         reopened_rows = screenshot_and_ocr(reopened_window["window_id"], reopened_filter)
         evidence["keep_filter_after_reopen"] = assert_keep_filter(
-            reopened_filter, reopened_rows, keep_photo_id
+            reopened_filter, reopened_rows, last_photo_id
         )
         check_catalog(database, gallery_id, expected_catalog)
         if page_ids(database, gallery_id) != ids:
             raise RuntimeError("photo IDs changed after closing and reopening the library")
-        check_counts(database, gallery_id, keep=1, reject=1, unrated=11, total=13)
+        check_counts(database, gallery_id, keep=1, reject=2, unrated=10, total=13)
         if verify_fixture_hashes(manifest, source_copy) != fixture_hashes:
             raise RuntimeError("fixture JPEG hashes changed during the UI acceptance run")
         snapshot_catalog(database, output / "catalog-after-reopen.sqlite3")

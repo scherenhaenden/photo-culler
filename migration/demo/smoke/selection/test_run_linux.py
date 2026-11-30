@@ -16,6 +16,40 @@ SPEC.loader.exec_module(runner)
 
 
 class SelectionRunnerTests(unittest.TestCase):
+    def test_focus_fixture_renders_a_measurable_sharp_and_blurred_pair(self):
+        from fixture import write_fixture
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = write_fixture(root)
+            photos = {photo["focus_role"]: root / "Fotos de selección" / photo["filename"]
+                      for photo in manifest["photos"] if "focus_role" in photo}
+            metrics = runner.assert_focus_pair(photos["blurred"], photos["sharp"])
+            self.assertGreaterEqual(metrics["sharp_to_blurred_ratio"], 1.6)
+
+    def test_inspector_return_checks_the_same_card_at_its_previous_position(self):
+        from PIL import Image, ImageDraw
+
+        geometry = {"x": 0, "y": 0, "width": 1440, "height": 900}
+        with tempfile.TemporaryDirectory() as temporary:
+            before, after, changed = (Path(temporary) / name for name in ("before.png", "after.png", "changed.png"))
+            base = Image.new("RGB", (1440, 900), "#000000")
+            draw = ImageDraw.Draw(base)
+            x, y = runner.grid_cell_center(geometry, 1)
+            draw.rectangle((x - 54, y - 42, x + 54, y + 42), fill="#ff6b35")
+            base.save(before)
+            base.save(after)
+            changed_image = base.copy()
+            ImageDraw.Draw(changed_image).rectangle((x - 54, y - 42, x + 54, y + 42), fill="#ffffff")
+            changed_image.save(changed)
+
+            self.assertEqual(
+                runner.assert_returned_card(before, after, geometry, 1),
+                {"grid_index": 1, "max_mean_rgb_delta": 0.0},
+            )
+            with self.assertRaisesRegex(RuntimeError, "selected gallery card changed"):
+                runner.assert_returned_card(before, changed, geometry, 1)
+
     def test_visible_text_center_finds_one_normalized_label(self):
         rows = [
             {"text": "Inspeccionar foco", "x": 100, "y": 40, "width": 120, "height": 20},

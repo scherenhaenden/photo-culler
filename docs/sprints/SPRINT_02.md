@@ -33,8 +33,8 @@ El modo de estimación, confirmación, progreso, paginación y refresco usa el f
 ## Aceptación sobre la rama del sprint
 
 - Preparar una carpeta con JPEG distintos y autorizados, con al menos una foto más que el tamaño de página que use el cliente. Registrar nombres, cantidad y hashes iniciales. Preparar también una carpeta vacía.
-- En Linux x86-64, la aceptación empaquetada pasó sobre `f75fe36`: selector, importación, progreso, catálogo, página 2, cierre/reapertura, IDs estables y hashes de origen. El runner conserva coordenadas OCR por palabra para separar el nombre de carpeta del texto de la barra lateral.
-- En macOS arm64, la aceptación empaquetada pasó sobre `f75fe36`: 13 JPEG, hashes, página 2, reinicio/reimportación sin duplicados y reapertura estable del catálogo. El artefacto contiene `desktop-first.png` y `desktop-reopen.png`; la prueba no automatiza el selector nativo ni la interacción visual/teclado.
+- En Linux x86-64, la aceptación empaquetada se verificó sobre el árbol de trabajo (base `bcd4988` con cambios locales sin commit): selector, importación, progreso, catálogo, página 2, cierre/reapertura, IDs estables y hashes de origen. El runner conserva coordenadas OCR por palabra para separar el nombre de carpeta del texto de la barra lateral.
+- En macOS arm64, la aceptación empaquetada previa pasó sobre `f75fe36`: 13 JPEG, hashes, página 2, reinicio/reimportación sin duplicados y reapertura estable del catálogo. El artefacto contiene `desktop-first.png` y `desktop-reopen.png`; la prueba no automatiza el selector nativo ni la interacción visual/teclado.
 - Sobre el SHA integrado, ejecutar la suite completa del workspace y la aceptación de paquetes vigente, incluida regresión de la demo. Los workflows ejecutan esos gates al actualizar la rama Sprint 02; conservar el SHA, enlaces de ejecución y artefactos de la última ejecución verde en el informe de cierre. Los PR de función ejecutan sus pruebas acotadas.
 - Publicar en la entrega el enlace al paquete Linux y al de macOS, el SHA, los resultados y un guion de reapertura. Revisar y fusionar sprint → master, comprobar que master contiene ese SHA y retirar las ramas de función integradas. Si falla el recorrido, corregirlo en este sprint antes de empezar la selección del Sprint 03.
 
@@ -42,7 +42,50 @@ El modo de estimación, confirmación, progreso, paginación y refresco usa el f
 
 - En `d5258e2`, `7d56f4f`, `9b75cf7`, `55ab879` y `f75fe36`, `cargo test --locked --manifest-path rust/Cargo.toml --workspace`, formato y Clippy pasaron; la última ejecución es [45966667891](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667891).
 - La aceptación empaquetada macOS arm64 pasó en [45959953004](https://github.com/scherenhaenden/photo-culler/actions/runs/45959953004). El artefacto [macOS Sprint 02](https://github.com/scherenhaenden/photo-culler/actions/runs/45959953004/artifacts/15180727686) confirma 13 importaciones, hashes correctos, página 2 y persistencia estable. Las dos capturas son 1212×840.
-- En el SHA final `f75fe36`, la matriz de paquetes, WASM, navegadores y la aceptación de catálogo Linux/macOS arm64 pasaron en [45966667966](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667966). Artefactos de aceptación: [Linux](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667966/artifacts/15183932003) y [macOS](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667966/artifacts/15183052860).
-- Las pruebas focales del runner Linux, runner macOS y fixture pasaron 39/39 con Pillow disponible; `git diff --check` y análisis YAML pasaron. La revisión macOS del selector nativo, controles, foco y teclado sigue pendiente.
+- En la ejecución previa de CI [45966667966](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667966), la matriz de paquetes, WASM, navegadores y la aceptación de catálogo Linux/macOS arm64 pasaron sobre `f75fe36`. Artefactos de aceptación: [Linux](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667966/artifacts/15183932003) y [macOS](https://github.com/scherenhaenden/photo-culler/actions/runs/45966667966/artifacts/15183052860).
+- Sobre el SHA base `bcd4988` con árbol de trabajo con cambios locales sin commit (sin afirmar un SHA final limpio):
+  - Las pruebas focales del runner Linux (31/31), runner macOS (8/8) y fixture (2/2) pasaron 41/41 con Pillow disponible.
+  - Las pruebas de paridad Slint pasaron 16/16 (4 en `test_components.py` y 12 en `test_gallery_parity.py`).
+  - 213 pruebas en crates Rust del workspace pasaron (158 en bibliotecas/servidor/cli y 55 en `photo-culler-slint`, incluyendo la prueba de integración de servidor hermano en loopback).
+  - La aceptación empaquetada Linux x86-64 se compiló con `./migration/demo/build/linux/build.sh --build artifacts/linux-x64 .` y se ejecutó en entorno Xvfb/D-Bus con el comando real:
+    ```bash
+    python3 migration/demo/smoke/selection/run_s02_linux.py \
+      --desktop artifacts/linux-x64/photo-culler-desktop \
+      --fixture artifacts/s02-selection-fixture \
+      --output artifacts/s02-acceptance
+    ```
+    Durante la inicialización de los portales se registraron advertencias de FUSE emitidas por `xdg-document-portal` debido a la ausencia o falta de permisos sobre `/dev/fuse` en el entorno aislado/contenedor; estas advertencias resultaron inocuas para el diálogo modal GTK. La aceptación concluyó con código de salida 0 y resultado `PASS` en `artifacts/s02-acceptance/s02-result.txt` (13 fotos JPEG importadas, navegación a la página 2, persistencia e invariancia de IDs tras reapertura y reimportación, y verificación íntegra de hashes SHA-256 de origen y catálogo).
+  - `git diff --check` y validación de sintaxis YAML de los workflows CI pasaron (4/4 archivos en `.github/workflows` y 5/5 en el repositorio validados con `yaml.safe_load`). La revisión interactiva en macOS de selector nativo (`NSOpenPanel`), controles, foco y teclado requiere entorno macOS con display nativo y se detalla en el protocolo de verificación adjunto.
+
+### Protocolo de aceptación nativa interactiva en macOS (Pendiente de máquina macOS)
+
+Dado que los agentes y el entorno CI Linux/headless no disponen de sesión de usuario macOS interactiva ni permisos de accesibilidad en macOS, se estipula el siguiente protocolo manual/real en entorno macOS (arm64 o x86_64):
+
+1. **Compilación y empaquetado nativo (desktop y servidor)**:
+   Usar preferentemente el flujo real de empaquetado que compila y reúne ambos ejecutables contiguos (`photo-culler-desktop` y `photo-culler-server`):
+   ```bash
+   ./migration/demo/build/macos/build.sh --build artifacts/macos-arm64 .
+   ./artifacts/macos-arm64/photo-culler-desktop
+   ```
+   Alternativamente, mediante `cargo` directo desde la raíz del workspace (compilando ambos componentes hermanos y ejecutando desde `target`):
+   ```bash
+   cargo build --manifest-path rust/Cargo.toml --release -p photo-culler-slint -p photo-culler-server
+   ./rust/target/release/photo-culler-desktop
+   ```
+2. **Selector nativo (`NSOpenPanel`)**:
+   - Comprobar que en la pantalla inicial de biblioteca vacía aparece «Elegir carpeta».
+   - Hacer clic en «Elegir carpeta» y verificar que se despliega el diálogo nativo Cocoa/macOS `NSOpenPanel`.
+   - Navegar hasta una carpeta con 13 fotos JPEG autorizadas y confirmar. Verificar que la app no congela la interfaz y muestra el diálogo modal de importación con el nombre de la carpeta elegida.
+3. **Estimación e Importación**:
+   - Pulsar «Calcular estimación» y validar que calcula exactamente 13 archivos.
+   - Pulsar «Iniciar importación» y comprobar que la barra de progreso avanza fluidamente y finaliza sin errores.
+   - Pulsar «Cerrar» en el modal y validar que la galería muestra las miniaturas de las fotos.
+4. **Foco, teclado y accesibilidad**:
+   - Comprobar la navegación con teclado (`Tab`, `Shift+Tab`, flechas de dirección) a través del encabezado, filtros laterales y cuadrícula de fotos.
+   - Verificar que la tecla `Espacio` o `Enter` selecciona la foto con foco activo y que la tarjeta seleccionada actualiza su estado visual y accesible.
+5. **Persistencia y Reapertura**:
+   - Cerrar la aplicación mediante `Cmd+Q` o el botón de cierre de ventana (cerrando de forma ordenada la ventana y su proceso hijo de servidor).
+   - Volver a iniciar `./artifacts/macos-arm64/photo-culler-desktop` (o `./rust/target/release/photo-culler-desktop`) sin parámetros.
+   - Constatar que la biblioteca reabre directamente la galería previamente importada con sus 13 fotos intactas, sin pedir de nuevo carpeta ni duplicar registros en SQLite.
 
 [Entregas posteriores y criterio común de cierre](ROADMAP.md)

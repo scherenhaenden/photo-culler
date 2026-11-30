@@ -368,10 +368,19 @@ def click_folder_picker_project_bookmark(rows: list[dict]) -> None:
     if len(candidates) != 1:
         raise RuntimeError(f"cannot uniquely locate project bookmark 'photo-culler': {candidates}")
     row = candidates[0]
-    subprocess.run([
+    matching_words = [
+        word for word in row.get("words", [])
+        if folder_name_matches_ocr(word["text"], "photo-culler")
+    ]
+    target = matching_words[0] if len(matching_words) == 1 else row
+    command = [
         "xdotool", "mousemove", str(row["x"] + row["width"] // 2),
         str(row["y"] + row["height"] // 2), "click", "1",
-    ], check=True)
+    ]
+    if len(matching_words) == 1:
+        command[2] = str(target["x"] + target["width"] // 2)
+        command[3] = str(target["y"] + target["height"] // 2)
+    subprocess.run(command, check=True)
     time.sleep(0.5)
 
 

@@ -129,7 +129,7 @@ class GalleryParityTests(unittest.TestCase):
         self.assertIn("session_name: None,", VIEW)
         self.assertIn("rating: None,", VIEW)
         self.assertIn("is_raw: None,", VIEW)
-        self.assertIn('library.metadata_available = self.smoke_fixture;', VIEW)
+        self.assertIn('library.metadata_available = self.smoke_fixture && preview.is_some();', VIEW)
 
     def test_smoke_fixture_is_explicit_and_uses_the_rest_jpeg(self):
         self.assertIn('PHOTO_CULLER_GALLERY_SMOKE', VIEW)
@@ -195,7 +195,13 @@ class GalleryParityTests(unittest.TestCase):
         for state in ("PanelState.loading", "PanelState.empty", "PanelState.error"):
             self.assertIn(state, GALLERY)
         self.assertIn("retry => { root.retry(); }", WINDOW)
-        self.assertIn("select-photo(id) => { root.select-photo(id); }", WINDOW)
+        self.assertIn(
+            "select-photo(id) => {\n"
+            "                    root.recipe-photo-selected(id);\n"
+            "                    root.select-photo(id);\n"
+            "                }",
+            WINDOW,
+        )
         self.assertIn('import { PhotoCullerProHeader } from "./library/photo_culler_pro_header.slint";', WINDOW)
         self.assertIn('import { CameraFilterOption, PhotoCullerProPrimarySidebar, PhotoCullerProFilterSidebar } from "./library/photo_culler_pro_sidebars.slint";', WINDOW)
         self.assertIn("PhotoCullerProPrimarySidebar {", WINDOW)
