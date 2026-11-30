@@ -493,11 +493,14 @@ def assert_inspector_overlay(
         raise RuntimeError(
             f"inspector did not show the {decision!r} decision in its header crop: {visible_decision!r}"
         )
-    text = normalized_ui_text(" ".join(row["text"] for row in rows))
+    zoom_box = (round(width * 0.36), round(height * 0.92), round(width * 0.14), round(height * 0.08))
+    visible_zoom = normalized_ui_text(enlarged_crop_ocr(screenshot, zoom_box))
     reset_box = (round(width * 0.83), round(height * 0.905), round(width * 0.16), round(height * 0.08))
     reset = normalized_ui_text(enlarged_crop_ocr(screenshot, reset_box))
-    if "zoom 100%" not in text or "restablecer" not in reset:
-        raise RuntimeError(f"inspector focus controls were not visible at 100%: {rows}")
+    if "100%" not in visible_zoom or "restablecer" not in reset:
+        raise RuntimeError(
+            f"inspector focus controls were not visible at 100%: zoom={visible_zoom!r}, reset={reset!r}"
+        )
     return {"photo_name": photo_name, "decision": decision, "zoom": "100%"}
 
 
