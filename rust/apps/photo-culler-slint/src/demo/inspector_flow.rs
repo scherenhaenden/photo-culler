@@ -49,9 +49,7 @@ pub fn bind<T: Transport + 'static>(window: &DemoWindow, client: Arc<DemoRestCli
                         "El preview Large está dañado; se conserva el preview de galería. Reintenta.".into(),
                     ),
                 },
-                Err(_) => window.set_inspector_preview_status(
-                    "No se pudo cargar el preview Large; se conserva el preview de galería. Reintenta.".into(),
-                ),
+                Err(error) => window.set_inspector_preview_status(error.message.into()),
             }
         })
         .is_err()
