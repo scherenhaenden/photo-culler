@@ -211,6 +211,26 @@ class Sprint02RunnerTests(unittest.TestCase):
             ["xdotool", "mousemove", "227", "220", "click", "1"], check=True
         )
 
+    def test_project_bookmark_click_uses_word_coordinates_when_tesseract_merges_columns(self):
+        rows = [{
+            "text": "BURSTS ENGINE photo-culler", "x": 48, "y": 222,
+            "width": 240, "height": 14, "confidence": 93,
+            "words": [
+                {"text": "BURSTS", "x": 48, "y": 225, "width": 47, "height": 8, "confidence": 96},
+                {"text": "ENGINE", "x": 101, "y": 225, "width": 44, "height": 8, "confidence": 96},
+                {"text": "photo-culler", "x": 211, "y": 222, "width": 77, "height": 14, "confidence": 87},
+            ],
+        }]
+        with (
+            patch.object(runner.subprocess, "run") as run,
+            patch.object(runner.time, "sleep"),
+        ):
+            runner.click_folder_picker_project_bookmark(rows)
+
+        run.assert_called_once_with(
+            ["xdotool", "mousemove", "249", "229", "click", "1"], check=True
+        )
+
     def test_picker_search_results_do_not_count_as_location_entry(self):
         self.assertFalse(
             runner.location_entry_visible(

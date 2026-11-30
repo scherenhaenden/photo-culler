@@ -1,6 +1,6 @@
 # Sprint 03 · Primera selección en Linux
 
-**Estado: implementación integrada; aceptación Linux aprobada en el head anterior; integración de S02 actualizada y pendiente de repetir CI.** La rama es `feature/sprint-03-linux-selection`, derivada de Sprint 02. No fusionar a `master` antes de cerrar las aceptaciones de ambos sprints.
+**Estado: implementación integrada; aceptación Linux ampliada aprobada en un árbol local combinado; CI del commit de integración pendiente.** La rama es `feature/sprint-03-linux-selection`, derivada de Sprint 02. No fusionar a `master` antes de cerrar las aceptaciones de ambos sprints.
 
 ## Resultado para el fotógrafo
 
@@ -10,12 +10,11 @@ Desde la biblioteca local podrá marcar fotos como KEEP o REJECT con ratón o te
 
 Usar un catálogo Linux con 13 JPEG sintéticos distintos y autorizados, límite de página 12, perfil XDG y hashes iniciales registrados.
 
-1. En la página 1, marcar `photo-01` como KEEP con ratón y `photo-02` como REJECT usando solo teclado.
-2. Ir a la página 2 y marcar `photo-13` como KEEP.
-3. Volver a la página 1 y corregir `photo-01` a REJECT.
-4. Comprobar en el servidor y en la pantalla: KEEP=1, REJECT=2, UNRATED=10, total=13. El filtro KEEP, activo desde cualquiera de las páginas, debe mostrar únicamente `photo-13`.
-5. Cerrar normalmente y reabrir el paquete con el mismo perfil XDG. Los IDs, decisiones y contadores deben coincidir; volver a aplicar KEEP debe encontrar `photo-13`.
-6. Comprobar que los trece originales conservan sus hashes.
+1. En la primera página, marcar una foto como KEEP con ratón. En una segunda foto, activar KEEP y corregirla a REJECT mediante Tab y Enter.
+2. Corregir la primera foto a REJECT, ir a la página 2 y marcar la foto restante como KEEP.
+3. Comprobar en el servidor y en la pantalla: KEEP=1, REJECT=2, UNRATED=10, total=13. El filtro KEEP debe mostrar únicamente la foto marcada en la segunda página.
+4. Cerrar normalmente y reabrir el paquete con el mismo perfil XDG. Los IDs, decisiones y contadores deben coincidir; volver a aplicar KEEP debe encontrar esa misma foto.
+5. Comprobar que los trece originales conservan sus hashes.
 
 Capturar una imagen de la primera página, otra de la segunda y otra del filtro KEEP en la misma resolución. El recorrido se ejecuta bajo Xvfb en CI; no automatizará el escritorio del usuario.
 
@@ -45,6 +44,7 @@ El selector de carpetas y primer importado pertenecen a Sprint 02. Sus runners L
 - El head `79c2439a70fdc430d2bc6f75fca3c73397efcd30` pasó el workflow de compilación e integración `45862827930` y la matriz de paquete Slint `45869568546`; dentro de esta última, `Run persistent library decision selection acceptance` pasó en Linux. La ejecución nativa Linux registrada es el artefacto `15142017983`.
 - Sprint 02 avanzó después con `69334ec68af75be24c745d8697b0f2e9e07563f9`, que corrige la apertura del diálogo tras seleccionar la carpeta. Esta rama integra ese head y conserva pasos independientes para las aceptaciones Linux/macOS de S02 y la aceptación Linux de S03.
 - La integración crea un SHA nuevo. Repetir los workflows de paquete y la suite pertinente sobre ese SHA antes de considerar la aceptación final de S03 cerrada.
+- El 30 de noviembre de 2026 se ejecutó en Linux x86-64, contenedor con Xvfb y Openbox, el paquete release construido desde el árbol local S03 `6565463` combinado con S02 `1b83436` y el runner ampliado sin commit. Pasaron la corrección de KEEP a REJECT con teclado, el cambio de otra decisión, KEEP en la segunda página, el filtro por ID y la reapertura; los 13 IDs y hashes se conservaron. El manifiesto local se guardó en `/tmp/photo-culler-s03-build/acceptance-1/evidence.json`. El campo `source_sha` del manifiesto identifica el HEAD previo a la combinación, no un commit limpio de la ejecución. Ejecutar CI de nuevo sobre el commit integrado.
 
 ## Secuencia de ramas
 
